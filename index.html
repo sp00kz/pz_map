@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PZ Map — vanilla + mod overlays</title>
+<style>
+  html,body { margin:0; height:100%; background:#0c0e11; }
+  #map { position:absolute; inset:0; background:#0c0e11; }
+  #hud { position:absolute; z-index:1000; left:10px; top:10px; background:rgba(20,23,28,.92);
+    color:#e6e8ea; font:13px system-ui,sans-serif; padding:10px 12px; border-radius:8px;
+    border:1px solid #2c323c; max-width:280px; }
+  #hud h1 { margin:0 0 6px; font-size:14px; }
+  #hud .base { color:#8b94a3; font-size:11px; margin-bottom:8px; }
+  #hud label { display:flex; align-items:center; gap:8px; padding:3px 0; cursor:pointer; }
+  #hud label input { accent-color:#5aa9e6; }
+  #hud label .st { margin-left:auto; color:#8b94a3; font-size:10px; }
+  #hud .note { margin-top:8px; color:#8b94a3; font-size:11px; line-height:1.4;
+    border-top:1px solid #2c323c; padding-top:8px; }
+</style>
+</head>
+<body>
+<div id="hud">
+  <h1>Knox County + mod maps</h1>
+  <div class="base">Vanilla B42 base · mods composited at their world location</div>
+  <label style="display:flex;align-items:center;gap:8px;padding:3px 0;cursor:pointer;border-bottom:1px solid #2c323c;margin-bottom:6px;">
+    <input type="checkbox" id="bldgToggle" checked><b>Building loot types</b>
+    <span class="st" style="margin-left:auto;color:#8b94a3;font-size:10px;">zoom in</span>
+  </label>
+  <div id="toggles"></div>
+  <div id="legend" style="margin-top:8px;max-height:210px;overflow:auto;font-size:11px;border-top:1px solid #2c323c;padding-top:6px;"></div>
+</div>
+<div id="map"></div>
+<script src="vendor/openseadragon/openseadragon.js"></script>
+<script>
+'use strict';
+const CDN = 'https://map.projectzomboid.com/maps/42.19.0';
+const TS = 1024;
+// map_info x0/y0 are in "raw" units = 2x image pixels (verified from base geometry:
+// base far-corner square would exceed image width by 2x at scale 1). So offsets /2.
+const SCALE = 2;
+
+// Vanilla base defines the shared coordinate space (its own map_info x0/y0).
+const BASE = { name: 'Knox County (B42)', base: `${CDN}/base`,
+               w: 1157216, h: 509520, fmt: 'jpg', x0: 1036288, y0: -139296 };
+// Each mod: dims + map_info x0/y0. Placement on base = (BASE.x0-x0, BASE.y0-y0) px, since sqr is shared.
+const MODS = {
+  RavenCreek:   { name: 'Raven Creek', base: `${CDN}/mod_maps/RavenCreek/base`,   w: 198720, h: 88048, fmt: 'webp', x0: 888832,  y0: -610336 },
+  Grapeseed:    { name: 'Grapeseed', base: `${CDN}/mod_maps/Grapeseed/base`,       w: 84032,  h: 43088, fmt: 'webp', x0: 364544,  y0: -536608 },
+  Tikitown:     { name: 'Tikitown & PowerPlant', base: `${CDN}/mod_maps/Tikitown/base`, w: 92224, h: 49616, fmt: 'webp', x0: 102400, y0: -409632 },
+  Constown:     { name: 'Constown, KY', base: `${CDN}/mod_maps/Constown/base`,     w: 75840,  h: 38992, fmt: 'webp', x0: 430080,  y0: -495648 },
+  EchoCreekMB:  { name: 'Echo Creek Military Base', base: `${CDN}/mod_maps/EchoCreekMB/base`, w: 67648, h: 35664, fmt: 'webp', x0: 528384, y0: -405536 },
+  Taylorsville: { name: 'Taylorsville', base: `${CDN}/mod_maps/Taylorsville/base`, w: 75840,  h: 39088, fmt: 'webp', x0: -110592, y0: -495648 },
+  Ashenwood:    { name: 'Ashenwood', base: `${CDN}/mod_maps/Ashenwood/base`,       w: 43072,  h: 22512, fmt: 'webp', x0: 36864,   y0: -708640 },
+  LVQZ:         { name: 'Louisville Quarantine Zone', base: `${CDN}/mod_maps/LVQZ/base`, w: 43072, h: 22608, fmt: 'webp', x0: -569344, y0: -544800 },
+  Maplewood:    { name: 'Maplewood', base: `${CDN}/mod_maps/Maplewood/base`,       w: 34880,  h: 18512, fmt: 'webp', x0: 53248,   y0: -512032 },
+  Dawntown:     { name: 'Dawn Town', base: `${CDN}/mod_maps/Dawntown/base`,        w: 34880,  h: 18416, fmt: 'webp', x0: 364544,  y0: -340000 },
+};
+
+// Content-diamond clip polygons (mod image px), derived from each map's alpha channel
+// and inset a few px, to hide the dark edge rim baked into the downscaled source tiles.
+const CROPS = {
+  RavenCreek:   [[89124,7130],[194466,30786],[33004,87816],[12736,45205]],
+  Grapeseed:    [[43083,5376],[76496,24468],[47807,38724],[9632,19691]],
+  Tikitown:     [[41644,11290],[79824,30357],[51092,44598],[12960,25579]],
+  Constown:     [[42266,6654],[70867,25731],[51737,35217],[13598,16089]],
+  EchoCreekMB:  [[33760,8592],[52816,18016],[33760,27456],[14752,18016]],
+  Taylorsville: [[38882,2109],[75601,22480],[26658,38734],[2204,10246]],
+  Ashenwood:    [[23219,5679],[37545,10484],[18452,20000],[8911,15258]],
+  LVQZ:         [[22891,4275],[35411,18032],[34829,18317],[10318,9463]],
+  Maplewood:    [[16858,7960],[26544,12728],[17008,17496],[7504,12776]],
+  Dawntown:     [[19088,7632],[28584,12392],[19056,17112],[9552,12384]],
+};
+
+function tileSource(m) {
+  const maxDim = Math.max(m.w, m.h);
+  const maxLevel = Math.ceil(Math.log2(maxDim));
+  // pzmap2dzi's lowest emitted level is where the image first fills one tile (>= TS px).
+  // For small maps that floor is higher (e.g. level 11, not 10). Requesting below it
+  // 404s -> the overlay stays blank until you zoom in, and its edge tile renders faded.
+  const minLevel = maxLevel - Math.floor(Math.log2(maxDim / TS));
+  return {
+    width: m.w, height: m.h, tileSize: TS, tileOverlap: 0,
+    minLevel, maxLevel,
+    getTileUrl: (level, x, y) => `${m.base}/layer0_files/${level}/${x}_${y}.${m.fmt}`,
+  };
+}
+
+const viewer = OpenSeadragon({
+  element: document.getElementById('map'),
+  prefixUrl: 'vendor/openseadragon/images/',
+  tileSources: tileSource(BASE),           // base = world item 0, at viewport (0,0,w=1)
+  showNavigator: true, navigatorPosition: 'BOTTOM_RIGHT',
+  minZoomImageRatio: 0.4, maxZoomPixelRatio: 2.5,
+  visibilityRatio: 1, constrainDuringPan: true,
+  gestureSettingsMouse: { clickToZoom: false },
+  // Their CDN sends no CORS headers, so the WebGL drawer (which could premultiply the
+  // straight-alpha WebP tiles) can't texture them cross-origin. We're on the canvas
+  // drawer, where bilinear smoothing bleeds content toward the tiles' BLACK transparent
+  // pixels -> a dark fringe at map edges. Nearest-neighbor avoids the cross-alpha blend.
+  drawer: 'canvas',
+  imageSmoothingEnabled: false,
+});
+viewer.addHandler('tile-load-failed', () => {});   // empty map areas 404 by design
+
+const modItems = {};        // id -> OSD TiledImage
+function addMod(id) {
+  const m = MODS[id];
+  activeMods.add(id); loadModBuildings(id); bufValid = false; drawBldgs();   // show mod's loot overlay
+  if (modItems[id]) return;
+  modItems[id] = 'loading';
+  viewer.addTiledImage({
+    tileSource: tileSource(m),
+    x: (BASE.x0 - m.x0) / SCALE / BASE.w,   // world offset -> viewport (base width = 1 unit)
+    y: (BASE.y0 - m.y0) / SCALE / BASE.w,
+    width: m.w / BASE.w,                     // mod & base render at same px/sqr -> 1:1
+    success: (e) => {
+      modItems[id] = e.item;
+      // Clip to the map's content diamond (in image px), inset a few px, to hide the
+      // dark rim baked into pzmap2dzi's downscaled edge tiles (straight-alpha over black).
+      const poly = CROPS[id];
+      if (poly) e.item.setCroppingPolygons([poly.map(([x, y]) => ({ x, y }))]);
+      viewer.forceRedraw();
+    },
+  });
+  if (modLabels[id]) { modLabels[id].el.style.display = ''; repositionLabels(); }
+}
+function removeMod(id) {
+  const it = modItems[id];
+  if (it && it !== 'loading') viewer.world.removeItem(it);
+  delete modItems[id];
+  activeMods.delete(id); bufValid = false; drawBldgs();   // hide mod's loot overlay
+  if (modLabels[id]) modLabels[id].el.style.display = 'none';
+}
+
+// checkbox toggles; ?mods=RavenCreek,Tikitown preselects
+const preset = new Set((new URLSearchParams(location.search).get('mods') || '')
+  .split(',').map(s => s.trim()).filter(Boolean));
+const box = document.getElementById('toggles');
+function syncUrl() {
+  const on = Object.keys(MODS).filter(id => document.getElementById('t_' + id).checked);
+  history.replaceState(null, '', on.length ? '?mods=' + on.join(',') : location.pathname);
+}
+for (const [id, m] of Object.entries(MODS)) {
+  const l = document.createElement('label');
+  l.innerHTML = `<input type="checkbox" id="t_${id}"><span>${m.name}</span>` +
+                `<span class="st">${(m.w/1000).toFixed(0)}k×${(m.h/1000).toFixed(0)}k</span>`;
+  box.appendChild(l);
+  const cb = l.querySelector('input');
+  cb.checked = preset.has(id);
+  cb.onchange = () => { cb.checked ? addMod(id) : removeMod(id); syncUrl(); };
+}
+viewer.addHandler('open', () => { for (const id of preset) if (MODS[id]) addMod(id); });
+
+// ---- Loot-classified building overlay (vanilla B42) ----
+// Project game-square rects -> base image px via the iso transform; draw as a culled,
+// zoom-gated canvas overlay colored by our loot classification (aligns 1:1 with tiles).
+const SQR_B = 128;
+function sq2img(sx, sy) {
+  return [(BASE.x0 + (sx - sy) * SQR_B / 2) / SCALE, (BASE.y0 + (sx + sy) * SQR_B / 4) / SCALE];
+}
+const CAT_COLOR = {
+  Residential:'#4dc8c8', Medical:'#d63c3c', Police:'#2828c8', GunStore:'#8b1a1a', // cyan (their default room color), off Police's blue
+  Military:'#6e7b3d', Grocery:'#e6a028', Restaurant:'#e67e22', Bar:'#9b59b6', Liquor:'#8e44ad',
+  Clothing:'#e84393', Electronics:'#00b0b0', Furniture:'#b5651d', ToolStore:'#ff00ff', // magenta = their toolstore
+  Auto:'#ffa500', Store:'#16a085', Bookstore:'#d4a017', Entertainment:'#00ff00', School:'#f1c40f', // Auto orange (their garages), Entertainment lime (their gym)
+  GasStation:'#2ecc71', Industrial:'#ffa500', Storage:'#ffa500', Farm:'#ff00ff', Civic:'#34495e', // Industrial/Storage orange, Farm magenta (their farmstorage)
+  Outdoor:'#1abc9c', Other:'#888888',
+};
+let loaded = false, bldgOn = true, lastXf = null, drawFrame = 0;
+const GRID = 4096, grid = new Map();          // image-px cell -> draw items (spatial index)
+const gkey = (gx, gy) => gx * 10000 + gy;
+const hiddenCats = new Set();                 // loot types toggled off via the legend
+const featBySrc = {}, activeMods = new Set(), modLoaded = new Set(), modBBox = {};  // per-source data + mod visibility
+function underActiveMod(b) {   // base building sitting inside an enabled mod's area -> hide (mod replaces it)
+  if (b.src) return false;
+  const cx = (b.bb[0] + b.bb[2]) / 2, cy = (b.bb[1] + b.bb[3]) / 2;
+  for (const id of activeMods) { const m = modBBox[id]; if (m && cx >= m[0] && cx <= m[2] && cy >= m[1] && cy <= m[3]) return true; }
+  return false;
+}
+function insert(b) {
+  for (let gx = Math.floor(b.bb[0] / GRID); gx <= Math.floor(b.bb[2] / GRID); gx++)
+    for (let gy = Math.floor(b.bb[1] / GRID); gy <= Math.floor(b.bb[3] / GRID); gy++) {
+      const k = gkey(gx, gy); let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(b);
+    }
+}
+// cluster a source's features into dominant-category building boxes and add them to the grid (tagged src)
+function addBuildings(feats, src) {
+  featBySrc[src || 'base'] = feats;
+  const counts = {}, N = feats.length;
+  const F = feats.map((ft, fi) => {
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const [x, y, w, h] of ft.r) { if (x < x0) x0 = x; if (y < y0) y0 = y; if (x + w > x1) x1 = x + w; if (y + h > y1) y1 = y + h; }
+    return { fi, cat: ft.c, col: CAT_COLOR[ft.c] || '#888', g: [x0, y0, x1, y1], nr: ft.r.length };
+  });
+  const par = Array.from({ length: N }, (_, i) => i);
+  const find = x => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+  const CG = 512, cg = new Map(), ck = (a, b) => a * 100000 + b, OV = 3;
+  F.forEach((f, i) => {
+    for (let gx = Math.floor(f.g[0] / CG); gx <= Math.floor(f.g[2] / CG); gx++)
+      for (let gy = Math.floor(f.g[1] / CG); gy <= Math.floor(f.g[3] / CG); gy++) {
+        const k = ck(gx, gy); let a = cg.get(k); if (!a) cg.set(k, a = []); a.push(i);
+      }
+  });
+  F.forEach((f, i) => {
+    const seen = new Set();
+    for (let gx = Math.floor(f.g[0] / CG); gx <= Math.floor(f.g[2] / CG); gx++)
+      for (let gy = Math.floor(f.g[1] / CG); gy <= Math.floor(f.g[3] / CG); gy++) {
+        const a = cg.get(ck(gx, gy)); if (!a) continue;
+        for (const j of a) {
+          if (j <= i || seen.has(j)) continue; seen.add(j);
+          const G = F[j]; if (G.col === f.col) continue;
+          const ox = Math.min(f.g[2], G.g[2]) - Math.max(f.g[0], G.g[0]);
+          const oy = Math.min(f.g[3], G.g[3]) - Math.max(f.g[1], G.g[1]);
+          if (ox > OV && oy > OV) par[find(i)] = find(j);
+        }
+      }
+  });
+  const comp = new Map();
+  F.forEach((f, i) => { const r = find(i); let a = comp.get(r); if (!a) comp.set(r, a = []); a.push(i); });
+  let mx0 = 1e30, my0 = 1e30, mx1 = -1e30, my1 = -1e30;
+  for (const members of comp.values()) {
+    let dom = members[0];
+    for (const m of members) if (F[m].nr > F[dom].nr) dom = m;
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const m of members) { const b = F[m].g; if (b[0] < x0) x0 = b[0]; if (b[1] < y0) y0 = b[1]; if (b[2] > x1) x1 = b[2]; if (b[3] > y1) y1 = b[3]; }
+    counts[F[dom].cat] = (counts[F[dom].cat] || 0) + 1;
+    const c = [sq2img(x0, y0), sq2img(x1, y0), sq2img(x1, y1), sq2img(x0, y1)];
+    const xs = c.map(p => p[0]), ys = c.map(p => p[1]);
+    const bb = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    insert({ col: F[dom].col, c, cat: F[dom].cat, src, fis: members.map(m => F[m].fi), _f: 0, bb });
+    if (src) { if (bb[0] < mx0) mx0 = bb[0]; if (bb[1] < my0) my0 = bb[1]; if (bb[2] > mx1) mx1 = bb[2]; if (bb[3] > my1) my1 = bb[3]; }
+  }
+  if (src) modBBox[src] = [mx0, my0, mx1, my1];
+  return counts;
+}
+function loadModBuildings(id) {   // fetch + add a mod's buildings on first activation
+  if (modLoaded.has(id)) return;
+  modLoaded.add(id);
+  fetch(`data/${id.toLowerCase()}_buildings.json`).then(r => r.ok ? r.json() : null).then(feats => {
+    if (feats) { addBuildings(feats, id); if (activeMods.has(id)) { bufValid = false; drawBldgs(); } }
+  }).catch(() => {});
+}
+const bcanvas = document.createElement('canvas');
+bcanvas.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:500;';
+document.getElementById('map').appendChild(bcanvas);
+const bctx = bcanvas.getContext('2d');
+const btip = document.createElement('div');
+btip.style.cssText = 'position:absolute;z-index:2000;pointer-events:none;display:none;max-width:240px;' +
+  'background:rgba(16,18,22,.94);border:1px solid #2c323c;border-radius:6px;padding:6px 8px;' +
+  'font:12px system-ui,sans-serif;color:#e6e8ea;';
+document.getElementById('map').appendChild(btip);
+const coordEl = document.createElement('div');
+coordEl.style.cssText = 'position:absolute;z-index:1500;left:8px;bottom:8px;pointer-events:none;' +
+  'background:rgba(16,18,22,.75);color:#9abbd6;font:11px ui-monospace,Menlo,monospace;' +
+  'padding:2px 7px;border-radius:4px;';
+document.getElementById('map').appendChild(coordEl);
+
+fetch('data/base_buildings.json').then(r => r.json()).then(feats => {
+  buildLegend(addBuildings(feats, null));
+  loaded = true;
+  drawBldgs();
+});
+
+function buildLegend(counts) {
+  const cats = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  const el = document.getElementById('legend');
+  el.innerHTML = cats.map(c =>
+    `<div class="lrow" data-cat="${c}" title="click to toggle" style="display:flex;align-items:center;gap:6px;padding:1px 0;cursor:pointer;">` +
+    `<span style="width:11px;height:11px;border-radius:2px;flex:none;background:${CAT_COLOR[c] || '#888'};"></span>` +
+    `<span style="flex:1;">${c}</span><span style="color:#8b94a3;">${counts[c]}</span></div>`).join('');
+  el.querySelectorAll('.lrow').forEach(row => {
+    row.onclick = () => {
+      const c = row.dataset.cat;
+      hiddenCats.has(c) ? hiddenCats.delete(c) : hiddenCats.add(c);
+      row.style.opacity = hiddenCats.has(c) ? 0.32 : 1;
+      bufValid = false; drawBldgs();
+    };
+  });
+}
+
+// collect on-screen buildings via the spatial grid (only visited cells, deduped per frame)
+function collectVisible(gm, iL, iT, iR, iB) {
+  drawFrame++;
+  const out = [];
+  for (let gx = Math.floor(iL / GRID); gx <= Math.floor(iR / GRID); gx++)
+    for (let gy = Math.floor(iT / GRID); gy <= Math.floor(iB / GRID); gy++) {
+      const a = gm.get(gkey(gx, gy)); if (!a) continue;
+      for (const b of a) {
+        if (b._f === drawFrame) continue; b._f = drawFrame;
+        if (b.bb[2] < iL || b.bb[0] > iR || b.bb[3] < iT || b.bb[1] > iB) continue;
+        out.push(b);
+      }
+    }
+  return out;
+}
+
+// offscreen buffer rendered with a margin: pan just blits it; only zoom / pan-past-margin re-renders
+const buf = document.createElement('canvas'), bufctx = buf.getContext('2d');
+const MARGIN = 512;
+let bufS = 0, bufOx = 0, bufOy = 0, bufValid = false;
+
+function renderBuf(s, ox, oy, W, H) {
+  if (buf.width !== W + 2 * MARGIN) buf.width = W + 2 * MARGIN;
+  if (buf.height !== H + 2 * MARGIN) buf.height = H + 2 * MARGIN;
+  bufctx.clearRect(0, 0, buf.width, buf.height);
+  const vis = collectVisible(grid, (-MARGIN - ox) / s, (-MARGIN - oy) / s, (W + MARGIN - ox) / s, (H + MARGIN - oy) / s);
+  const minSpan = 1.5 / s, dx = ox + MARGIN, dy = oy + MARGIN;
+  const byCol = new Map();                         // batch by color: one fill() per color
+  for (const b of vis) {
+    if (b.src ? !activeMods.has(b.src) : underActiveMod(b)) continue;   // mod buildings only when on; hide base under mods
+    if (hiddenCats.has(b.cat)) continue;
+    if (b.bb[2] - b.bb[0] < minSpan && b.bb[3] - b.bb[1] < minSpan) continue;
+    let a = byCol.get(b.col); if (!a) byCol.set(b.col, a = []); a.push(b);
+  }
+  bufctx.globalAlpha = 0.5;
+  for (const [col, arr] of byCol) {
+    bufctx.fillStyle = col; bufctx.beginPath();
+    for (const b of arr) {
+      const c = b.c;
+      bufctx.moveTo(c[0][0] * s + dx, c[0][1] * s + dy);
+      for (let i = 1; i < 4; i++) bufctx.lineTo(c[i][0] * s + dx, c[i][1] * s + dy);
+      bufctx.closePath();
+    }
+    bufctx.fill();
+  }
+  bufctx.globalAlpha = 1;
+  bufS = s; bufOx = ox; bufOy = oy; bufValid = true;
+}
+
+function drawBldgs() {
+  const el = viewer.element, W = el.clientWidth, H = el.clientHeight;
+  if (bcanvas.width !== W || bcanvas.height !== H) { bcanvas.width = W; bcanvas.height = H; bufValid = false; }
+  bctx.clearRect(0, 0, W, H);
+  lastXf = null;
+  if (!bldgOn || !loaded || !viewer.world.getItemCount()) return;
+  const item = viewer.world.getItemAt(0);
+  const p0 = viewer.viewport.pixelFromPoint(item.imageToViewportCoordinates(0, 0), true);
+  const p1 = viewer.viewport.pixelFromPoint(item.imageToViewportCoordinates(10000, 0), true);
+  const s = (p1.x - p0.x) / 10000;                // image-px -> element-px
+  if (s < 0.01) return;                            // zoom-gate: too small to read
+  const ox = p0.x, oy = p0.y;
+  lastXf = { s, ox, oy };
+  // same zoom + pan within margin -> blit the buffer (cheap); otherwise re-render it
+  if (!(bufValid && Math.abs(s - bufS) < bufS * 1e-6 && Math.abs(ox - bufOx) <= MARGIN && Math.abs(oy - bufOy) <= MARGIN))
+    renderBuf(s, ox, oy, W, H);
+  bctx.drawImage(buf, Math.round(-MARGIN + (ox - bufOx)), Math.round(-MARGIN + (oy - bufOy)));
+}
+let rafPending = false;   // coalesce the many update-viewport events into one draw per frame
+function scheduleDraw() { if (!rafPending) { rafPending = true; requestAnimationFrame(() => { rafPending = false; drawBldgs(); }); } }
+viewer.addHandler('update-viewport', scheduleDraw);
+viewer.addHandler('resize', scheduleDraw);
+document.getElementById('bldgToggle').onchange = (e) => { bldgOn = e.target.checked; drawBldgs(); };
+
+// hover: element px -> image px -> point-in-quad hit test against the drawn buildings
+function pointInQuad(px, py, c) {
+  let inside = false;
+  for (let i = 0, j = 3; i < 4; j = i++) {
+    if (((c[i][1] > py) !== (c[j][1] > py)) &&
+        (px < (c[j][0] - c[i][0]) * (py - c[i][1]) / (c[j][1] - c[i][1]) + c[i][0])) inside = !inside;
+  }
+  return inside;
+}
+viewer.element.addEventListener('mousemove', (ev) => {
+  if (!viewer.world.getItemCount()) return;
+  const rect = viewer.element.getBoundingClientRect();
+  const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+  const ip = viewer.world.getItemAt(0).viewportToImageCoordinates(
+    viewer.viewport.pointFromPixel(new OpenSeadragon.Point(mx, my)));
+  const ix = ip.x, iy = ip.y;
+  // game-square coord readout (inverse of the iso projection)
+  const d = (ix * SCALE - BASE.x0) / (SQR_B / 2), sm = (iy * SCALE - BASE.y0) / (SQR_B / 4);
+  coordEl.textContent = `X ${Math.round((sm + d) / 2)}  Y ${Math.round((sm - d) / 2)}`;
+  if (!bldgOn) { btip.style.display = 'none'; return; }
+  let hit = null;
+  const cell = grid.get(gkey(Math.floor(ix / GRID), Math.floor(iy / GRID)));   // only this cell
+  if (cell) for (const b of cell) {
+    if ((b.src ? !activeMods.has(b.src) : underActiveMod(b)) || hiddenCats.has(b.cat) ||
+        ix < b.bb[0] || ix > b.bb[2] || iy < b.bb[1] || iy > b.bb[3]) continue;
+    if (pointInQuad(ix, iy, b.c)) { hit = b; break; }
+  }
+  if (hit) {
+    const ft = featBySrc[hit.src || 'base'];
+    const cats = [...new Set(hit.fis.map(fi => ft[fi].c))].filter(c => c !== hit.cat);
+    const rooms = [...new Set(hit.fis.flatMap(fi => ft[fi].n))];
+    btip.innerHTML = `<b style="color:${hit.col};">${hit.cat}</b>` +
+      (cats.length ? ` <span style="color:#8b94a3;">+ ${cats.join(', ')}</span>` : '') +
+      `<br><span style="color:#aab4c2;">${rooms.slice(0, 24).join(', ')}${rooms.length > 24 ? '…' : ''}</span>`;
+    btip.style.display = 'block';
+    btip.style.left = Math.min(mx + 14, viewer.element.clientWidth - 250) + 'px';
+    btip.style.top = (my + 14) + 'px';
+  } else btip.style.display = 'none';
+});
+viewer.element.addEventListener('mouseleave', () => { btip.style.display = 'none'; });
+
+// ---- Town / city name labels ----
+const lstyle = document.createElement('style');
+lstyle.textContent =
+  '.tlabel{position:absolute;left:0;top:0;white-space:nowrap;color:#fff;font:600 13px system-ui,sans-serif;' +
+  'text-shadow:0 0 3px #000,0 0 3px #000,0 0 6px #000;letter-spacing:.5px}' +
+  '.tlabel.city{font-size:19px;font-weight:800;letter-spacing:1.5px}' +
+  '.tlabel.modlabel{color:#ffe0a8;font-style:italic}';
+document.head.appendChild(lstyle);
+const labelLayer = document.createElement('div');
+labelLayer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:600;overflow:hidden;';
+document.getElementById('map').appendChild(labelLayer);
+let LABELS = [];
+// mod-map name labels, positioned at each mod's content centre; shown when the mod is toggled on
+const modLabels = {};
+for (const [id, m] of Object.entries(MODS)) {
+  const poly = CROPS[id]; if (!poly) continue;
+  const cx = poly.reduce((s, p) => s + p[0], 0) / poly.length;
+  const cy = poly.reduce((s, p) => s + p[1], 0) / poly.length;
+  const el = document.createElement('div');
+  el.className = 'tlabel modlabel'; el.textContent = m.name; el.style.display = 'none';
+  labelLayer.appendChild(el);
+  modLabels[id] = { el, p: [(BASE.x0 - m.x0) / SCALE + cx, (BASE.y0 - m.y0) / SCALE + cy] };
+  LABELS.push(modLabels[id]);
+}
+fetch('data/base_labels.json').then(r => r.json()).then(labels => {
+  for (const L of labels) {
+    if (L.k !== 'town') continue;
+    const el = document.createElement('div');
+    el.className = 'tlabel' + (L.n === 'Louisville' ? ' city' : '');
+    el.textContent = L.n;
+    labelLayer.appendChild(el);
+    LABELS.push({ el, p: sq2img(L.x, L.y) });
+  }
+  repositionLabels();
+});
+function repositionLabels() {
+  if (!LABELS.length || !viewer.world.getItemCount()) return;
+  const item = viewer.world.getItemAt(0);
+  const p0 = viewer.viewport.pixelFromPoint(item.imageToViewportCoordinates(0, 0), true);
+  const p1 = viewer.viewport.pixelFromPoint(item.imageToViewportCoordinates(10000, 0), true);
+  const s = (p1.x - p0.x) / 10000;
+  for (const L of LABELS)
+    L.el.style.transform = `translate(${L.p[0] * s + p0.x}px, ${L.p[1] * s + p0.y}px) translate(-50%,-50%)`;
+}
+viewer.addHandler('update-viewport', repositionLabels);
+viewer.addHandler('resize', repositionLabels);
+viewer.addHandler('open', repositionLabels);
+</script>
+</body>
+</html>
