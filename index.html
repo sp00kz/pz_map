@@ -34,29 +34,28 @@
 <script src="vendor/openseadragon/openseadragon.js"></script>
 <script>
 'use strict';
-// Base tiles: 42.20.0 render (full-res: skip=0, 2048px tiles, raw units = 1x image px).
-// Mods: still the 42.19.0 half-res render (raw units = 2x image px) — 42.20.0 has no
-// mod_maps yet; each map carries its own scale + tile size so the two coexist.
+// All tiles: the 42.20.0 render. The base is full-res (skip=0, 2048px tiles,
+// raw units = 1x image px); mod maps are still rendered half-res (skip=1, 1024px
+// tiles, raw units = 2x image px), so each map carries its own scale + tile size.
 const CDN = 'https://map.projectzomboid.com/maps/42.20.0';
-const MOD_CDN = 'https://map.projectzomboid.com/maps/42.19.0';
 
 // Vanilla base defines the shared coordinate space (its own map_info x0/y0, raw units).
 const BASE = { name: 'Knox County (B42)', base: `${CDN}/base`,
                w: 2318656, h: 1019040, fmt: 'jpg', x0: 1040384, y0: -139296, ts: 2048, scale: 1 };
-// Each mod: dims + map_info x0/y0. Placement on base = (BASE.x0-x0, BASE.y0-y0)/BASE.scale px, since sqr is shared.
+// Each mod: layer0.dzi dims + map_info x0/y0. Placement on base = (BASE.x0-x0, BASE.y0-y0)/BASE.scale px, since sqr is shared.
 const MODS = {
-  RavenCreek:   { name: 'Raven Creek', base: `${MOD_CDN}/mod_maps/RavenCreek/base`,   w: 198720, h: 88048, fmt: 'webp', x0: 888832,  y0: -610336 },
-  Grapeseed:    { name: 'Grapeseed', base: `${MOD_CDN}/mod_maps/Grapeseed/base`,       w: 84032,  h: 43088, fmt: 'webp', x0: 364544,  y0: -536608 },
-  Tikitown:     { name: 'Tikitown & PowerPlant', base: `${MOD_CDN}/mod_maps/Tikitown/base`, w: 92224, h: 49616, fmt: 'webp', x0: 102400, y0: -409632 },
-  Constown:     { name: 'Constown, KY', base: `${MOD_CDN}/mod_maps/Constown/base`,     w: 75840,  h: 38992, fmt: 'webp', x0: 430080,  y0: -495648 },
-  EchoCreekMB:  { name: 'Echo Creek Military Base', base: `${MOD_CDN}/mod_maps/EchoCreekMB/base`, w: 67648, h: 35664, fmt: 'webp', x0: 528384, y0: -405536 },
-  Taylorsville: { name: 'Taylorsville', base: `${MOD_CDN}/mod_maps/Taylorsville/base`, w: 75840,  h: 39088, fmt: 'webp', x0: -110592, y0: -495648 },
-  Ashenwood:    { name: 'Ashenwood', base: `${MOD_CDN}/mod_maps/Ashenwood/base`,       w: 43072,  h: 22512, fmt: 'webp', x0: 36864,   y0: -708640 },
-  LVQZ:         { name: 'Louisville Quarantine Zone', base: `${MOD_CDN}/mod_maps/LVQZ/base`, w: 43072, h: 22608, fmt: 'webp', x0: -569344, y0: -544800 },
-  Maplewood:    { name: 'Maplewood', base: `${MOD_CDN}/mod_maps/Maplewood/base`,       w: 34880,  h: 18512, fmt: 'webp', x0: 53248,   y0: -512032 },
-  Dawntown:     { name: 'Dawn Town', base: `${MOD_CDN}/mod_maps/Dawntown/base`,        w: 34880,  h: 18416, fmt: 'webp', x0: 364544,  y0: -340000 },
+  RavenCreek:   { name: 'Raven Creek', base: `${CDN}/mod_maps/RavenCreek/base`,   w: 198816, h: 88048, fmt: 'webp', x0: 888832,  y0: -610336 },
+  Grapeseed:    { name: 'Grapeseed', base: `${CDN}/mod_maps/Grapeseed/base`,       w: 84128,  h: 43088, fmt: 'webp', x0: 364544,  y0: -536608 },
+  Tikitown:     { name: 'Tikitown & PowerPlant', base: `${CDN}/mod_maps/Tikitown/base`, w: 92320, h: 49616, fmt: 'webp', x0: 102400, y0: -409632 },
+  Constown:     { name: 'Constown, KY', base: `${CDN}/mod_maps/Constown/base`,     w: 75936,  h: 38992, fmt: 'webp', x0: 430080,  y0: -495648 },
+  EchoCreekMB:  { name: 'Echo Creek Military Base', base: `${CDN}/mod_maps/EchoCreekMB/base`, w: 67744, h: 35664, fmt: 'webp', x0: 528384, y0: -405536 },
+  Taylorsville: { name: 'Taylorsville', base: `${CDN}/mod_maps/Taylorsville/base`, w: 75936,  h: 39088, fmt: 'webp', x0: -110592, y0: -495648 },
+  Ashenwood:    { name: 'Ashenwood', base: `${CDN}/mod_maps/Ashenwood/base`,       w: 43168,  h: 22512, fmt: 'webp', x0: 36864,   y0: -708640 },
+  LVQZ:         { name: 'Louisville Quarantine Zone', base: `${CDN}/mod_maps/LVQZ/base`, w: 43168, h: 22608, fmt: 'webp', x0: -569344, y0: -544800 },
+  Maplewood:    { name: 'Maplewood', base: `${CDN}/mod_maps/Maplewood/base`,       w: 34976,  h: 18512, fmt: 'webp', x0: 53248,   y0: -512032 },
+  Dawntown:     { name: 'Dawn Town', base: `${CDN}/mod_maps/Dawntown/base`,        w: 34976,  h: 18416, fmt: 'webp', x0: 364544,  y0: -340000 },
 };
-const MOD_SCALE = 2;               // 42.19 renders: raw units per mod-image px
+const MOD_SCALE = 2;               // mod renders are skip=1: raw units per mod-image px
 const MOD2BASE = MOD_SCALE / BASE.scale;   // mod-image px -> base-image px
 
 // Content-diamond clip polygons (mod image px), derived from each map's alpha channel
