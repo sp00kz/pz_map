@@ -5,7 +5,7 @@ are streamed live from map.projectzomboid.com's CDN; this site hosts only the
 viewer plus our loot-classified building overlays.
 
 ## Features
-- Vanilla Knox County + 10 mod maps, each toggleable and composited at its world location.
+- Vanilla Knox County + 44 mod maps (every render the PZ map CDN hosts), each toggleable and composited at its world location.
 - Buildings colored by loot type (parsed from the game's room/loot data), filterable via the legend, hoverable for room details.
 - Town/city name labels, live cursor coordinates.
 
